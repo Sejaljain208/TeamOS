@@ -8,29 +8,33 @@ export const parseCookies = (cookieHeader = "") => {
   for (const part of cookieHeader.split(";")) {
     const idx = part.indexOf("=");
     if (idx === -1) continue;
+
     const key = part.slice(0, idx).trim();
     const rawVal = part.slice(idx + 1).trim();
+
     if (!key) continue;
+
     try {
       cookies[key] = decodeURIComponent(rawVal);
     } catch {
       cookies[key] = rawVal;
     }
   }
+
   return cookies;
 };
 
 export const getAuthCookieOptions = () => ({
   httpOnly: true,
-  sameSite: "lax",
-  secure: process.env.NODE_ENV === "production",
+  sameSite: "none",
+  secure: true,
   path: "/",
   maxAge: SEVEN_DAYS_MS,
 });
 
 export const getClearAuthCookieOptions = () => ({
   httpOnly: true,
-  sameSite: "lax",
-  secure: process.env.NODE_ENV === "production",
+  sameSite: "none",
+  secure: true,
   path: "/",
 });
