@@ -3,6 +3,7 @@ import multer from "multer";
 import { extractMeeting } from "../controllers/meetingController.js";
 import { protect } from "../middleware/authMiddleware.js";
 import { requireWorkspace } from "../middleware/roleMiddleware.js";
+import { uploadToSupabase } from "../utils/supabase.js";
 
 const upload = multer({
   storage: multer.memoryStorage(),
