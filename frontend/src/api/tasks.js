@@ -3,6 +3,9 @@ import api from "./client.js";
 export const listTasks = (params = {}) =>
   api.get("/tasks", { params }).then((res) => res.data);
 
+export const getVerificationQueue = () =>
+  api.get("/tasks/verification-queue").then((res) => res.data);
+
 export const createTask = (data) =>
   api.post("/tasks", data).then((res) => res.data);
 

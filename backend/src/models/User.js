@@ -27,6 +27,13 @@ const userSchema = new mongoose.Schema(
       ref: "Workspace",
       default: null,
     },
+    connectedApps: {
+      github: { type: String, default: "", trim: true, maxlength: 200 },
+      gitlab: { type: String, default: "", trim: true, maxlength: 200 },
+      figma: { type: String, default: "", trim: true, maxlength: 200 },
+      leetcode: { type: String, default: "", trim: true, maxlength: 200 },
+      portfolio: { type: String, default: "", trim: true, maxlength: 250 },
+    },
   },
   { timestamps: true }
 );

@@ -3,6 +3,7 @@ import {
   createTask,
   listTasks,
   myTasks,
+  getVerificationQueue,
   getTask,
   updateTask,
   moveStatus,
@@ -20,6 +21,7 @@ router.use(protect, requireWorkspace);
 router.post("/", authorize("admin", "reviewer"), createTask);
 router.get("/", listTasks);
 router.get("/mine", myTasks); // "/mine" must be declared BEFORE "/:id"
+router.get("/verification-queue", authorize("admin", "reviewer"), getVerificationQueue);
 router.get("/:id", getTask);
 router.patch("/:id", authorize("admin", "reviewer"), updateTask);
 router.patch("/:id/status", moveStatus);

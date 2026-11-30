@@ -236,7 +236,7 @@ describe("TeamOS backend API security & workflow rules", () => {
     assert.equal(uncheckReviewRes.status, 400);
     assert.match(uncheckReviewRes.data.message, /Tick all acceptance criteria/i);
 
-    // Tick acceptance criteria -> move to in_review -> Vinay approves to "done"
+    // Tick acceptance criteria -> move to in_review -> Task B immediately unlocks -> Vinay approves Task A to "done"
     const tickRes = await api(`/api/tasks/${sejalTaskId}/criteria/0`, {
       method: "PATCH",
       cookie: sejalCookie,
@@ -251,15 +251,7 @@ describe("TeamOS backend API security & workflow rules", () => {
     });
     assert.equal(inReviewRes.status, 200);
 
-    const approveTaskRes = await api(`/api/tasks/${sejalTaskId}/review`, {
-      method: "POST",
-      cookie: vinayCookie,
-      body: { decision: "approve", comment: "Looks solid" },
-    });
-    assert.equal(approveTaskRes.status, 200);
-    assert.equal(approveTaskRes.data.status, "done");
-
-    // Now Task B is unblocked and Satya can start it
+    // Once Task A reaches in_review, dependent Task B unblocks without waiting for Admin approval
     const unblockedRes = await api(`/api/tasks/${satyaTaskId}/status`, {
       method: "PATCH",
       cookie: satyaCookie,
@@ -267,6 +259,14 @@ describe("TeamOS backend API security & workflow rules", () => {
     });
     assert.equal(unblockedRes.status, 200);
     assert.equal(unblockedRes.data.status, "in_progress");
+
+    const approveTaskRes = await api(`/api/tasks/${sejalTaskId}/review`, {
+      method: "POST",
+      cookie: vinayCookie,
+      body: { decision: "approve", comment: "Looks solid" },
+    });
+    assert.equal(approveTaskRes.status, 200);
+    assert.equal(approveTaskRes.data.status, "done");
   });
 
   it("3. Approval safety rule: approving a Risk Alert twice is rejected and never shifts dates twice", async () => {
@@ -342,5 +342,93 @@ describe("TeamOS backend API security & workflow rules", () => {
     const auditEntry = await AuditLog.findOne({ action: "ai.prompt_injection_blocked" });
     assert.ok(auditEntry);
     assert.equal(auditEntry.actor.kind, "ai");
+  });
+
+  it("5. Semantic Search & Workspace Isolation: ranks workspace tasks and excludes other workspaces", async () => {
+    const unauth = await api("/api/search?q=Checkout");
+    assert.equal(unauth.status, 401);
+
+    const searchRes = await api("/api/search?q=Checkout", { cookie: sejalCookie });
+    assert.equal(searchRes.status, 200);
+    assert.ok(Array.isArray(searchRes.data) && searchRes.data.length >= 1);
+    assert.equal(searchRes.data[0].title, "Connect Checkout UI");
+    assert.ok(searchRes.data[0].score > 0.14 && searchRes.data[0].score <= 1);
+    assert.ok(searchRes.data[0].project?.name);
+    assert.equal(searchRes.data[0].embedding, undefined);
+
+    // Outsider in a separate workspace must never see Capstone Team's tasks
+    const outsiderRes = await api("/api/search?q=Checkout", { cookie: outsiderCookie });
+    assert.equal(outsiderRes.status, 200);
+    assert.equal(outsiderRes.data.length, 0);
+  });
+
+  it("6. Meeting Transcription -> Actions: creates approval-gated tasks, logs AI audit entry, and creates tasks on Admin approve", async () => {
+    const taskCountBefore = await Task.countDocuments({});
+
+    const extractRes = await api("/api/meetings/extract", {
+      method: "POST",
+      cookie: sejalCookie,
+      body: {
+        projectId,
+        transcript:
+          "Sejal will build Webhook Signature Middleware by Friday.\nSatya needs to fix mobile checkout error tomorrow.",
+      },
+    });
+    assert.equal(extractRes.status, 201);
+    assert.equal(extractRes.data.actionCount, 2);
+    assert.equal(extractRes.data.approval.type, "create_tasks");
+    assert.equal(extractRes.data.approval.status, "pending");
+
+    // Tasks must NOT exist yet before Admin approves
+    assert.equal(await Task.countDocuments({}), taskCountBefore);
+
+    // AI audit entry logged
+    const auditEntry = await AuditLog.findOne({
+      action: "ai.meeting_actions_proposed",
+      entityId: extractRes.data.approval._id,
+    });
+    assert.ok(auditEntry);
+    assert.equal(auditEntry.actor.kind, "ai");
+
+    // Admin approves -> creates the 2 tasks
+    const approveRes = await api(`/api/approvals/${extractRes.data.approval._id}/approve`, {
+      method: "POST",
+      cookie: vinayCookie,
+      body: { note: "Looks good for sprint" },
+    });
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.data.result.created, 2);
+    assert.equal(await Task.countDocuments({}), taskCountBefore + 2);
+  });
+
+  it("7. Connected Coding Apps & Work Verification Queue: links apps and restricts verification-queue to Admin/Reviewer", async () => {
+    const appsRes = await api("/api/workspaces/me/apps", {
+      method: "PATCH",
+      cookie: sejalCookie,
+      body: {
+        github: "sejal-dev",
+        leetcode: "sejal_lc",
+        portfolio: "https://sejal.dev",
+      },
+    });
+    assert.equal(appsRes.status, 200);
+    assert.equal(appsRes.data.connectedApps.github, "sejal-dev");
+
+    // Member cannot access staff verification queue
+    const memberDenied = await api("/api/tasks/verification-queue", { cookie: sejalCookie });
+    assert.equal(memberDenied.status, 403);
+
+    // Admin sees workspace tasks with populated assignee connectedApps & project name
+    const queueRes = await api("/api/tasks/verification-queue", { cookie: vinayCookie });
+    assert.equal(queueRes.status, 200);
+    assert.ok(Array.isArray(queueRes.data) && queueRes.data.length >= 2);
+    const sejalTask = queueRes.data.find((t) => String(t._id) === String(sejalTaskId));
+    assert.ok(sejalTask?.project?.name);
+    assert.equal(sejalTask?.assignee?.connectedApps?.github, "sejal-dev");
+
+    // Outsider admin only sees their own workspace tasks (zero cross-tenant leak)
+    const outsiderQueue = await api("/api/tasks/verification-queue", { cookie: outsiderCookie });
+    assert.equal(outsiderQueue.status, 200);
+    assert.equal(outsiderQueue.data.some((t) => String(t._id) === String(sejalTaskId)), false);
   });
 });

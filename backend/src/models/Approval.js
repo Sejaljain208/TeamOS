@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 const approvalSchema = new mongoose.Schema(
   {
     workspace: { type: mongoose.Schema.Types.ObjectId, ref: "Workspace", required: true, index: true },
-    type: { type: String, enum: ["reschedule_tasks"], required: true },
+    type: { type: String, enum: ["reschedule_tasks", "create_tasks"], required: true },
     status: { type: String, enum: ["pending", "approved", "rejected"], default: "pending", index: true },
     title: { type: String, required: true },
     summary: { type: String, default: "" },

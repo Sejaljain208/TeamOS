@@ -20,8 +20,19 @@ const taskSchema = new mongoose.Schema(
       },
     ],
     reviewComment: { type: String, default: "" },
+    githubPr: { type: String, default: "", trim: true },
+    // Vector embedding for workspace-isolated semantic search (hidden from default queries)
+    embedding: { type: [Number], default: [], select: false },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+    toJSON: {
+      transform: (_doc, ret) => {
+        delete ret.embedding;
+        return ret;
+      },
+    },
+  }
 );
 
 export default mongoose.model("Task", taskSchema);

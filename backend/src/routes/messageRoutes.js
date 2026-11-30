@@ -1,5 +1,11 @@
 import { Router } from "express";
-import { listMessages, sendMessage } from "../controllers/messageController.js";
+import {
+  deleteMessage,
+  editMessage,
+  listMessages,
+  sendMessage,
+  toggleReaction,
+} from "../controllers/messageController.js";
 import { protect } from "../middleware/authMiddleware.js";
 import { requireWorkspace } from "../middleware/roleMiddleware.js";
 import { rateLimit } from "../middleware/rateLimiter.js";
@@ -19,5 +25,8 @@ router.post(
   }),
   sendMessage
 );
+router.patch("/:id", editMessage);
+router.delete("/:id", deleteMessage);
+router.post("/:id/reactions", toggleReaction);
 
 export default router;

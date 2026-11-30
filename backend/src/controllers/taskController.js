@@ -4,8 +4,17 @@ import User from "../models/User.js";
 import Approval from "../models/Approval.js";
 import { logAction } from "../services/auditService.js";
 import { getDownstream, wouldCreateCycle } from "../services/graphService.js";
+import { embedText } from "../services/embeddingService.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { HttpError } from "../utils/HttpError.js";
+
+const computeTaskEmbeddingSafe = async (title, description = "") => {
+  try {
+    return await embedText(`${title || ""} ${description || ""}`);
+  } catch {
+    return [];
+  }
+};
 
 const STAFF = ["admin", "reviewer"];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -87,6 +96,8 @@ export const createTask = asyncHandler(async (req, res) => {
   if (!project || !title?.trim()) throw new HttpError(400, "Project and title are required");
   await validateRefs(req.workspaceId, { project, assignee, dependsOn });
 
+  const embedding = await computeTaskEmbeddingSafe(title, description);
+
   const task = await Task.create({
     workspace: req.workspaceId,
     project,
@@ -96,6 +107,7 @@ export const createTask = asyncHandler(async (req, res) => {
     dueDate: dueDate || null,
     dependsOn,
     acceptanceCriteria: criteria.map((text) => ({ text })),
+    embedding,
   });
 
   await logAction({
@@ -121,6 +133,16 @@ export const listTasks = asyncHandler(async (req, res) => {
 export const myTasks = asyncHandler(async (req, res) => {
   const filter = { workspace: req.workspaceId, assignee: req.user._id };
   res.json(await withRefs(Task.find(filter).sort({ dueDate: 1 })));
+});
+
+// GET /api/tasks/verification-queue  (admin, reviewer)
+export const getVerificationQueue = asyncHandler(async (req, res) => {
+  const tasks = await Task.find({ workspace: req.workspaceId })
+    .select("title description status project assignee acceptanceCriteria githubPr reviewComment dueDate updatedAt")
+    .populate("project", "name")
+    .populate("assignee", "name email role connectedApps")
+    .sort({ updatedAt: -1 });
+  res.json(tasks);
 });
 
 // GET /api/tasks/:id  (also returns "blocks": the tasks that depend on this one)
@@ -158,6 +180,9 @@ export const updateTask = asyncHandler(async (req, res) => {
   if (Array.isArray(acceptanceCriteria)) {
     task.acceptanceCriteria = mergeCriteria(task.acceptanceCriteria, acceptanceCriteria);
   }
+  if (title !== undefined || description !== undefined) {
+    task.embedding = await computeTaskEmbeddingSafe(task.title, task.description);
+  }
   await task.save();
 
   await logAction({
@@ -181,12 +206,12 @@ export const moveStatus = asyncHandler(async (req, res) => {
   assertCanTouch(req, task);
   if (task.status === "done") throw new HttpError(400, "Task is already done");
 
-  // Dependencies: a task cannot start (or be sent to review) until everything it depends on is done.
+  // Dependencies: a task cannot start (or be sent to review) until prerequisites reach in_review or done.
   if (status !== "todo" && task.dependsOn.length > 0) {
     const blockers = await Task.find({
       _id: { $in: task.dependsOn },
       workspace: req.workspaceId,
-      status: { $ne: "done" },
+      status: { $nin: ["done", "in_review"] },
     }).select("title");
     if (blockers.length > 0) {
       throw new HttpError(400, `Blocked by unfinished task(s): ${blockers.map((b) => b.title).join(", ")}`);
@@ -195,7 +220,7 @@ export const moveStatus = asyncHandler(async (req, res) => {
 
   // Definition of Done: all acceptance criteria must be ticked before review
   if (status === "in_review") {
-    const pending = task.acceptanceCriteria.filter((c) => !c.checked).length;
+    const pending = task.acceptanceCriteria.filter((c) => !(c.checked || c.done)).length;
     if (pending > 0) throw new HttpError(400, `Tick all acceptance criteria first (${pending} left)`);
   }
 
@@ -220,9 +245,11 @@ export const toggleCriteria = asyncHandler(async (req, res) => {
   assertCanTouch(req, task);
   const item = task.acceptanceCriteria[Number(req.params.index)];
   if (!item) throw new HttpError(404, "Criteria not found");
-  item.checked = Boolean(req.body.checked);
+  item.checked = Boolean(req.body.checked ?? req.body.done);
+  task.markModified("acceptanceCriteria");
   await task.save();
-  res.json(task);
+  const populated = await withRefs(Task.findById(task._id));
+  res.json(populated);
 });
 
 // ---------- review (admin, reviewer) ----------

@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 
 const STATUS_META = {
-  todo: { label: "To Do", color: "#64748b" },
-  in_progress: { label: "In Progress", color: "#3b82f6" },
-  in_review: { label: "In Review", color: "#f59e0b" },
-  done: { label: "Done", color: "#22c55e" },
+  todo: { label: "To Do", color: "#8D7166" },
+  in_progress: { label: "In Progress", color: "#F9691E" },
+  in_review: { label: "In Review", color: "#755935" },
+  done: { label: "Done", color: "#10B981" },
 };
 
 const formatShortDate = (d) =>
@@ -180,10 +180,10 @@ export default function DependencyGraph({ tasks, onSelectDelay }) {
         <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMinYMin meet" className="dep-svg graph-svg-fit" role="img" aria-label="Task dependency graph">
           <defs>
             <marker id="arrow-normal" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
-              <polygon points="0 0, 8 3.5, 0 7" fill="#64748b" />
+              <polygon points="0 0, 8 3.5, 0 7" fill="var(--faint)" />
             </marker>
             <marker id="arrow-impact" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
-              <polygon points="0 0, 8 3.5, 0 7" fill="#f59e0b" />
+              <polygon points="0 0, 8 3.5, 0 7" fill="#F9691E" />
             </marker>
           </defs>
 
@@ -200,7 +200,7 @@ export default function DependencyGraph({ tasks, onSelectDelay }) {
                 key={e.id}
                 d={d}
                 fill="none"
-                stroke={isImpact ? "#f59e0b" : "#64748b"}
+                stroke={isImpact ? "#F9691E" : "var(--faint)"}
                 strokeWidth={isImpact ? 3 : 1.75}
                 strokeOpacity={selectedId && !isImpact ? 0.25 : 0.85}
                 markerEnd={isImpact ? "url(#arrow-impact)" : "url(#arrow-normal)"}
@@ -216,8 +216,8 @@ export default function DependencyGraph({ tasks, onSelectDelay }) {
             const dimmed = selectedId && !isSelected && !isDownstream;
 
             let stroke = "var(--border)";
-            if (isSelected) stroke = "#ef4444";
-            else if (isDownstream) stroke = "#f59e0b";
+            if (isSelected) stroke = "#BA1A1A";
+            else if (isDownstream) stroke = "#F9691E";
 
             return (
               <g
@@ -230,7 +230,7 @@ export default function DependencyGraph({ tasks, onSelectDelay }) {
                   width={w}
                   height={h}
                   rx={12}
-                  fill="var(--card)"
+                  fill="var(--surface)"
                   stroke={stroke}
                   strokeWidth={isSelected || isDownstream ? 2.5 : 1.25}
                 />

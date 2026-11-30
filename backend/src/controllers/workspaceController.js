@@ -39,11 +39,47 @@ export const createWorkspace = asyncHandler(async (req, res) => {
 // GET /api/workspaces/me  -> my workspace, its members and pending invites
 export const getMyWorkspace = asyncHandler(async (req, res) => {
   const workspace = await Workspace.findById(req.workspaceId);
-  const members = await User.find({ workspace: req.workspaceId }).select("name email role createdAt");
+  const members = await User.find({ workspace: req.workspaceId }).select(
+    "name email role connectedApps createdAt"
+  );
   // Only admins may see invite codes; everyone else just sees who is pending.
   const inviteFields = req.user.role === "admin" ? "email role token" : "email role";
   const pendingInvites = await Invite.find({ workspace: req.workspaceId, status: "pending" }).select(inviteFields);
   res.json({ workspace, members, pendingInvites });
+});
+
+const sanitizePlatformValue = (val, maxLen = 200) => {
+  const clean = String(val || "").trim().slice(0, maxLen);
+  if (/^javascript:/i.test(clean)) return "";
+  return clean;
+};
+
+// PATCH /api/workspaces/me/apps  -> logged-in user saves/updates their own connected coding platforms
+export const updateMyConnectedApps = asyncHandler(async (req, res) => {
+  const connectedApps = {
+    github: sanitizePlatformValue(req.body.github),
+    gitlab: sanitizePlatformValue(req.body.gitlab),
+    figma: sanitizePlatformValue(req.body.figma),
+    leetcode: sanitizePlatformValue(req.body.leetcode),
+    portfolio: sanitizePlatformValue(req.body.portfolio, 250),
+  };
+
+  const updated = await User.findOneAndUpdate(
+    { _id: req.user._id, workspace: req.workspaceId },
+    { connectedApps },
+    { returnDocument: "after" }
+  ).select("name email role connectedApps");
+
+  await logAction({
+    workspace: req.workspaceId,
+    actorUser: req.user._id,
+    action: "member.apps_updated",
+    entityType: "User",
+    entityId: req.user._id,
+    message: `${req.user.name} updated connected coding platforms`,
+  });
+
+  res.json({ connectedApps: updated.connectedApps, user: updated });
 });
 
 // POST /api/workspaces/invite  -> an admin invites someone by email with a secret invite code

@@ -7,6 +7,8 @@ import taskRoutes from "./routes/taskRoutes.js";
 import approvalRoutes from "./routes/approvalRoutes.js";
 import auditRoutes from "./routes/auditRoutes.js";
 import messageRoutes from "./routes/messageRoutes.js";
+import searchRoutes from "./routes/searchRoutes.js";
+import meetingRoutes from "./routes/meetingRoutes.js";
 import { notFound, errorHandler } from "./middleware/errorMiddleware.js";
 import { securityHeaders } from "./middleware/securityHeaders.js";
 import { rateLimit } from "./middleware/rateLimiter.js";
@@ -35,6 +37,8 @@ app.use("/api/tasks", taskRoutes);
 app.use("/api/approvals", approvalRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/messages", messageRoutes);
+app.use("/api/search", searchRoutes);
+app.use("/api/meetings", meetingRoutes);
 
 // These TWO must always stay at the very bottom (after all routes)
 app.use(notFound);

@@ -4,8 +4,10 @@ import { useAuth } from "../context/authContext.js";
 import { getErrorMessage } from "../api/client.js";
 import { deleteProject, getProject } from "../api/projects.js";
 import { getMyWorkspace } from "../api/workspaces.js";
+import { extractMeetingActions } from "../api/meetings.js";
 import { buildGoogleCalendarUrl, exportProjectIcs } from "../utils/calendarExport.js";
 import DependencyGraph from "../components/DependencyGraph.jsx";
+import { SkeletonLoader } from "../components/StateViews.jsx";
 import {
   createTask,
   listTasks,
@@ -23,7 +25,18 @@ const COLUMNS = [
   { key: "done", label: "Done" },
 ];
 
-const formatDate = (d) => (d ? new Date(d).toLocaleDateString() : "No due date");
+const formatDate = (d) =>
+  d
+    ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+    : "No due date";
+const isTaskOverdue = (t) => Boolean(t.dueDate && t.status !== "done" && new Date(t.dueDate).getTime() < Date.now());
+const getInitials = (name = "") =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p.charAt(0).toUpperCase())
+    .join("") || "?";
 
 export default function ProjectBoard() {
   const { id: projectId } = useParams();
@@ -36,6 +49,7 @@ export default function ProjectBoard() {
   const [tasks, setTasks] = useState([]);
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [savingCriteriaId, setSavingCriteriaId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -51,6 +65,8 @@ export default function ProjectBoard() {
   });
   const [saving, setSaving] = useState(false);
   const [viewMode, setViewMode] = useState("board"); // "board" | "graph"
+  const [boardSearch, setBoardSearch] = useState("");
+  const [quickFilter, setQuickFilter] = useState("all"); // "all" | "mine" | "blocked" | "overdue"
   const [dragTaskId, setDragTaskId] = useState(null);
   const [dragOverCol, setDragOverCol] = useState(null);
 
@@ -78,6 +94,13 @@ export default function ProjectBoard() {
   // Delete project modal state (admin)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
+
+  // Meeting Transcription -> Actions modal state
+  const [showMeetingModal, setShowMeetingModal] = useState(false);
+  const [meetingAudio, setMeetingAudio] = useState(null);
+  const [meetingTranscript, setMeetingTranscript] = useState("");
+  const [extractingMeeting, setExtractingMeeting] = useState(false);
+  const [meetingBanner, setMeetingBanner] = useState(null);
 
   const loadBoard = useCallback(async () => {
     try {
@@ -212,11 +235,16 @@ export default function ProjectBoard() {
 
   const onToggleCriteria = async (task, index, checked) => {
     setError("");
+    setSavingCriteriaId(task._id);
     try {
-      await toggleCriteria(task._id, index, checked);
-      await loadBoard();
+      const updated = await toggleCriteria(task._id, index, checked);
+      setTasks((prev) =>
+        prev.map((t) => (String(t._id) === String(updated._id) ? updated : t))
+      );
     } catch (err) {
       setError(getErrorMessage(err));
+    } finally {
+      setSavingCriteriaId(null);
     }
   };
 
@@ -296,16 +324,60 @@ export default function ProjectBoard() {
     }
   };
 
-  if (!user.workspace) return <Navigate to="/" replace />;
-  if (loading) return <p className="center-note">Loading task board...</p>;
+  const fillDemoTranscript = () => {
+    const firstMember = members[0]?.name || "Sejal";
+    const secondMember = members[1]?.name || "Satya";
+    setMeetingTranscript(
+      [
+        `${firstMember} will build the Webhook Signature Middleware by Friday.`,
+        `${secondMember} needs to fix the mobile checkout validation error by tomorrow.`,
+        `Also prepare integration unit tests and API documentation in 3 days.`,
+      ].join("\n")
+    );
+  };
+
+  const onExtractMeeting = async (e) => {
+    e.preventDefault();
+    if (!meetingAudio && !meetingTranscript.trim()) {
+      setError("Upload an audio file or paste a meeting transcript.");
+      return;
+    }
+    setError("");
+    setNotice("");
+    setMeetingBanner(null);
+    setExtractingMeeting(true);
+    try {
+      const fd = new FormData();
+      fd.append("projectId", projectId);
+      if (meetingTranscript.trim()) fd.append("transcript", meetingTranscript.trim());
+      if (meetingAudio) fd.append("audio", meetingAudio);
+      const data = await extractMeetingActions(fd);
+      setShowMeetingModal(false);
+      setMeetingAudio(null);
+      setMeetingTranscript("");
+      setMeetingBanner({
+        actionCount: data.actionCount,
+      });
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setExtractingMeeting(false);
+    }
+  };
+
+  if (!user.workspace) return <Navigate to="/dashboard" replace />;
+  if (loading) return <SkeletonLoader variant="board" />;
 
   return (
     <div className="board-page">
       <div className="board-header">
         <div>
-          <Link to="/projects" className="muted-inline">&larr; All Projects</Link>
+          <div className="stitch-page-head-meta">
+            <Link to="/projects" className="mono-label" style={{ textDecoration: "none" }}>&larr; ALL PROJECTS</Link>
+            <span className="mono-label mono-label-accent">03 // EXECUTION BOARD</span>
+          </div>
           <h1>{project ? project.name : "Project Board"}</h1>
-          {project?.description && <p className="muted">{project.description}</p>}
+          {project?.description && <p className="muted" style={{ marginBottom: 0 }}>{project.description}</p>}
         </div>
         <div className="board-header-actions">
           <div className="view-toggle">
@@ -327,6 +399,16 @@ export default function ProjectBoard() {
           <button className="btn btn-ghost" type="button" onClick={onExportCalendar}>
             Export Calendar (.ics)
           </button>
+          <button
+            className="btn btn-ghost"
+            type="button"
+            onClick={() => {
+              setError("");
+              setShowMeetingModal(true);
+            }}
+          >
+            Meeting &rarr; Tasks
+          </button>
           {isStaff && (
             <button className="btn" style={{ width: "auto" }} onClick={() => setShowCreate((v) => !v)}>
               {showCreate ? "Close form" : "+ New Task"}
@@ -335,7 +417,7 @@ export default function ProjectBoard() {
           {isAdmin && (
             <button
               type="button"
-              className="btn btn-danger"
+              className="btn btn-danger-ghost"
               style={{ width: "auto" }}
               onClick={() => setConfirmDeleteProject(true)}
             >
@@ -346,6 +428,12 @@ export default function ProjectBoard() {
       </div>
 
       {notice && <div className="success" role="status">{notice}</div>}
+      {meetingBanner && (
+        <div className="success" role="status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <span>AI extracted {meetingBanner.actionCount} task(s) from the meeting — approval required before creating tasks.</span>
+          <Link to="/approvals" style={{ fontWeight: 600 }}>Review in Approvals &rarr;</Link>
+        </div>
+      )}
       {error && <div className="error" role="alert">{error}</div>}
 
       {showCreate && isStaff && (
@@ -442,13 +530,68 @@ export default function ProjectBoard() {
           }}
         />
       ) : (
-      <div className="board">
+      <>
+      {/* Image 3: Board Search, Filter Select & Only-Mine Checkbox */}
+      <div className="jira-toolbar">
+        <div className="jira-search-box">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            type="text"
+            placeholder="Search"
+            aria-label="Filter tasks on board"
+            value={boardSearch}
+            onChange={(e) => setBoardSearch(e.target.value)}
+          />
+        </div>
+        <select
+          className="jira-filter-select"
+          aria-label="Filter tasks by state"
+          value={quickFilter}
+          onChange={(e) => setQuickFilter(e.target.value)}
+        >
+          <option value="all">All tasks</option>
+          <option value="mine">Assigned to me</option>
+          <option value="blocked">Blocked tasks</option>
+          <option value="overdue">Overdue tasks</option>
+        </select>
+        <label className="jira-filter-check">
+          <input
+            type="checkbox"
+            checked={quickFilter === "mine"}
+            onChange={(e) => setQuickFilter(e.target.checked ? "mine" : "all")}
+          />
+          <span>Only my tasks</span>
+        </label>
+      </div>
+
+      <div className="jira-board">
         {COLUMNS.map((col) => {
-          const colTasks = tasks.filter((t) => t.status === col.key);
+          const query = boardSearch.trim().toLowerCase();
+          const colTasks = tasks.filter((t) => {
+            if (t.status !== col.key) return false;
+            if (query) {
+              const hay = `${t.title} ${t.description || ""} ${t.assignee?.name || ""}`.toLowerCase();
+              if (!hay.includes(query)) return false;
+            }
+            if (quickFilter === "mine" && (!t.assignee || String(t.assignee._id || t.assignee) !== String(user._id))) {
+              return false;
+            }
+            if (quickFilter === "blocked" && !(t.dependsOn || []).some((d) => d.status !== "done" && d.status !== "in_review")) {
+              return false;
+            }
+            if (quickFilter === "overdue" && !isTaskOverdue(t)) {
+              return false;
+            }
+            return true;
+          });
+
           return (
             <div
               key={col.key}
-              className={`column col-${col.key} ${dragOverCol === col.key ? "column-drop-active" : ""}`}
+              className={`jira-column ${dragOverCol === col.key ? "column-drop-active" : ""}`}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (dragOverCol !== col.key) setDragOverCol(col.key);
@@ -459,21 +602,36 @@ export default function ProjectBoard() {
                 onDropOnColumn(col.key);
               }}
             >
-              <div className="column-head">
-                <h3>{col.label}</h3>
-                <span className="pill">{colTasks.length}</span>
+              <div className={`jira-column-head jira-col-head-${col.key}`}>
+                <h3>
+                  {col.label} ({colTasks.length})
+                </h3>
+                <span className="jira-col-dots" aria-hidden="true">•••</span>
               </div>
 
               {colTasks.length === 0 ? (
-                <p className="muted small">No tasks</p>
+                <p className="muted small" style={{ padding: "4px 6px 12px" }}>No tasks</p>
               ) : (
                 colTasks.map((task) => {
                   const editable = canTouch(task);
+                  const totalCriteria = (task.acceptanceCriteria || []).length;
                   const uncheckedCount = (task.acceptanceCriteria || []).filter((c) => !c.checked).length;
-                  // Mirrors the backend rule: a task is blocked until everything it depends on is done.
-                  const blockedBy = (task.dependsOn || []).filter((d) => d.status !== "done");
+                  const doneCriteria = totalCriteria - uncheckedCount;
+                  const isCriteriaSaving = savingCriteriaId === task._id;
+                  // Mirrors the backend rule: a prerequisite unlocks once it reaches in_review or done.
+                  const isDepSatisfied = (d) => d.status === "done" || d.status === "in_review";
+                  const blockedBy = (task.dependsOn || []).filter((d) => !isDepSatisfied(d));
                   const isBlocked = blockedBy.length > 0;
                   const blockedTitle = `Blocked by: ${blockedBy.map((d) => d.title).join(", ")}`;
+                  const overdue = isTaskOverdue(task);
+                  const dotClass =
+                    task.status === "done"
+                      ? "kb-dot-done"
+                      : overdue || isBlocked
+                        ? "kb-dot-danger"
+                        : task.status === "in_progress" || task.status === "in_review"
+                          ? "kb-dot-warn"
+                          : "kb-dot-ok";
                   const canReview =
                     isStaff &&
                     task.status === "in_review" &&
@@ -482,7 +640,7 @@ export default function ProjectBoard() {
                   return (
                     <div
                       key={task._id}
-                      className={`task-card ${editable && task.status !== "done" ? "task-draggable" : ""}`}
+                      className={`jira-card ${editable && task.status !== "done" ? "task-draggable" : ""}`}
                       draggable={editable && task.status !== "done"}
                       onDragStart={() => setDragTaskId(task._id)}
                       onDragEnd={() => {
@@ -490,41 +648,50 @@ export default function ProjectBoard() {
                         setDragOverCol(null);
                       }}
                     >
-                      <div className="task-title">{task.title}</div>
-                      {task.description && <p className="task-desc">{task.description}</p>}
-
-                      <div className="task-meta">
-                        <span>Assignee: <strong>{task.assignee ? task.assignee.name : "Unassigned"}</strong></span>
-                        <span>Due: <strong>{formatDate(task.dueDate)}</strong></span>
+                      <div className="kb-card-date-row">
+                        <span className={`kb-dot ${dotClass}`} />
+                        <span className={overdue ? "text-danger" : ""}>
+                          {formatDate(task.dueDate)}
+                        </span>
                       </div>
 
+                      <div className="jira-card-title">{task.title}</div>
+                      {task.description && <p className="task-desc">{task.description}</p>}
+
                       {task.dependsOn?.length > 0 && (
-                        <div className="task-deps">
-                          <span className="muted-inline">Depends on:</span>{" "}
-                          {task.dependsOn.map((d) => (
-                            <span
-                              key={d._id}
-                              className={`pill dep-pill ${d.status === "done" ? "" : "pill-warn"}`}
-                              title={`Status: ${d.status.replace("_", " ")}`}
-                            >
-                              {d.status === "done" ? "✓ " : "⏳ "}
-                              {d.title}
+                        <div className="jira-labels">
+                          {isBlocked && (
+                            <span className="jira-label jira-label-blocked" title={blockedTitle}>
+                              Blocked ({blockedBy.length})
                             </span>
-                          ))}
+                          )}
+                          {(task.dependsOn || []).map((d) => {
+                            const depReady = isDepSatisfied(d);
+                            return (
+                              <span
+                                key={d._id}
+                                className={`jira-label ${depReady ? "jira-label-dep-done" : "jira-label-dep-wait"}`}
+                                title={`Depends on ${d.title} (${d.status.replace("_", " ")})`}
+                              >
+                                {depReady ? "✓ " : "⏳ "}
+                                {d.title}
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
 
-                      {task.acceptanceCriteria?.length > 0 && (
+                      {totalCriteria > 0 && (
                         <div className="criteria-list">
                           <div className="criteria-title">
-                            Acceptance Criteria ({task.acceptanceCriteria.length - uncheckedCount}/{task.acceptanceCriteria.length})
+                            Acceptance Criteria ({doneCriteria}/{totalCriteria})
                           </div>
                           {task.acceptanceCriteria.map((c, idx) => (
                             <label key={idx} className="criteria-item">
                               <input
                                 type="checkbox"
                                 checked={c.checked}
-                                disabled={!editable || task.status === "done"}
+                                disabled={!editable || task.status === "done" || isCriteriaSaving}
                                 onChange={(e) => onToggleCriteria(task, idx, e.target.checked)}
                               />
                               <span className={c.checked ? "checked-text" : ""}>{c.text}</span>
@@ -539,11 +706,25 @@ export default function ProjectBoard() {
                         </div>
                       )}
 
-                      {editable && task.status === "todo" && isBlocked && (
-                        <div className="meta-line">
-                          Waiting on: {blockedBy.map((d) => d.title).join(", ")}
+                      <div className="jira-card-footer">
+                        <div className="jira-footer-left">
+                          <span className="kb-count-chip" title="Review notes">
+                            💬 {task.reviewComment ? 1 : 0}
+                          </span>
+                          <span className="kb-count-chip" title="Acceptance criteria progress">
+                            📄 {doneCriteria}/{totalCriteria}
+                          </span>
                         </div>
-                      )}
+                        <div className="kb-assignee-right">
+                          <span>{task.assignee ? task.assignee.name : "Unassigned"}</span>
+                          <div
+                            className={`jira-avatar-sm ${task.assignee ? "" : "jira-avatar-unassigned"}`}
+                            title={task.assignee ? `Assigned to ${task.assignee.name}` : "Unassigned"}
+                          >
+                            {task.assignee ? getInitials(task.assignee.name) : "—"}
+                          </div>
+                        </div>
+                      </div>
 
                       <div className="task-actions">
                         {editable && task.status === "todo" && (
@@ -559,17 +740,19 @@ export default function ProjectBoard() {
                         {editable && task.status === "in_progress" && (
                           <button
                             className="btn-sm"
-                            disabled={isBlocked}
+                            disabled={isBlocked || isCriteriaSaving}
                             onClick={() => onMoveStatus(task, "in_review")}
                             title={
-                              isBlocked
-                                ? blockedTitle
-                                : uncheckedCount > 0
-                                  ? "Tick all acceptance criteria first"
-                                  : ""
+                              isCriteriaSaving
+                                ? "Saving acceptance criteria..."
+                                : isBlocked
+                                  ? blockedTitle
+                                  : uncheckedCount > 0
+                                    ? "Tick all acceptance criteria first"
+                                    : ""
                             }
                           >
-                            Send to Review
+                            {isCriteriaSaving ? "Saving..." : "Send to Review"}
                           </button>
                         )}
                         {canReview && (
@@ -619,11 +802,21 @@ export default function ProjectBoard() {
                   );
                 })
               )}
+
+              {col.key === "todo" && isStaff && (
+                <button
+                  type="button"
+                  className="kb-add-task-footer"
+                  onClick={() => setShowCreate(true)}
+                >
+                  + Add task
+                </button>
+              )}
             </div>
           );
         })}
       </div>
-
+      </>
       )}
 
       {/* Review Modal */}
@@ -782,6 +975,76 @@ export default function ProjectBoard() {
                 {savingEdit ? "Saving..." : "Save changes"}
               </button>
               <button className="btn btn-ghost" type="button" onClick={() => setEditingTask(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Meeting Transcription -> Actions Modal */}
+      {showMeetingModal && (
+        <div className="modal-backdrop" onClick={() => !extractingMeeting && setShowMeetingModal(false)}>
+          <form
+            className="modal card"
+            style={{ maxWidth: 560, maxHeight: "90vh", overflowY: "auto" }}
+            onSubmit={onExtractMeeting}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2>Meeting &rarr; Tasks</h2>
+            <p className="muted">
+              Upload meeting audio or paste transcript notes. AI proposes action items in the Approvals Inbox — nothing is added until approved.
+            </p>
+
+            <div className="field">
+              <label htmlFor="meeting-audio">Audio Recording (optional, max 15MB)</label>
+              <input
+                id="meeting-audio"
+                type="file"
+                accept="audio/*"
+                onChange={(e) => setMeetingAudio(e.target.files?.[0] || null)}
+                disabled={extractingMeeting}
+              />
+            </div>
+
+            <div className="field">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <label htmlFor="meeting-transcript" style={{ marginBottom: 0 }}>
+                  Meeting Transcript
+                </label>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={fillDemoTranscript}
+                  disabled={extractingMeeting}
+                >
+                  Use Demo Transcript
+                </button>
+              </div>
+              <textarea
+                id="meeting-transcript"
+                rows={5}
+                placeholder="Paste meeting notes or speech transcript (e.g. Sejal will build Webhook Middleware by Friday...)"
+                value={meetingTranscript}
+                onChange={(e) => setMeetingTranscript(e.target.value)}
+                disabled={extractingMeeting}
+              />
+            </div>
+
+            <div className="modal-actions">
+              <button
+                className="btn"
+                type="submit"
+                disabled={extractingMeeting || (!meetingAudio && !meetingTranscript.trim())}
+              >
+                {extractingMeeting ? "Extracting actions..." : "Extract Meeting Actions"}
+              </button>
+              <button
+                className="btn btn-ghost"
+                type="button"
+                disabled={extractingMeeting}
+                onClick={() => setShowMeetingModal(false)}
+              >
                 Cancel
               </button>
             </div>

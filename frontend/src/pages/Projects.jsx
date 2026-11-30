@@ -10,6 +10,7 @@ import {
   listTemplates,
 } from "../api/projects.js";
 import { getMyWorkspace } from "../api/workspaces.js";
+import { EmptyState, SkeletonLoader } from "../components/StateViews.jsx";
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
 
@@ -190,18 +191,83 @@ export default function Projects() {
     }
   };
 
-  if (!user.workspace) return <Navigate to="/" replace />;
-  if (loading) return <p className="center-note">Loading projects...</p>;
+  if (!user.workspace) return <Navigate to="/dashboard" replace />;
+  if (loading) return <SkeletonLoader variant="cards" />;
 
   return (
     <>
-      <h1>Projects</h1>
-      <p className="muted">
-        Launch a pre-wired Smart Template in one click, or create a custom project and open its Task Board.
-      </p>
+      <div className="stitch-page-head">
+        <div>
+          <div className="stitch-page-head-meta">
+            <span className="mono-label mono-label-accent">02 // PROJECTS &amp; TEMPLATES</span>
+            <span className="stitch-live-pill">
+              <span className="stitch-pulse-dot" />
+              {projects.length} ACTIVE WORKSTREAMS
+            </span>
+          </div>
+          <h1>Projects &amp; Boards</h1>
+          <p className="stitch-page-head-sub">
+            Launch a pre-wired Smart Template in one click, or create a custom project and open its Task Board.
+          </p>
+        </div>
+      </div>
 
-      {notice && <div className="success" role="status">{notice}</div>}
-      {error && <div className="error" role="alert">{error}</div>}
+      {notice && (
+        <div className="success" role="status">
+          <span>{notice}</span>
+          <button type="button" className="banner-dismiss-btn" aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button>
+        </div>
+      )}
+      {error && (
+        <div className="error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="banner-dismiss-btn" aria-label="Dismiss error" onClick={() => setError("")}>×</button>
+        </div>
+      )}
+
+      <div className="section-head" style={{ marginTop: 4 }}>
+        <h2>Your Projects ({projects.length})</h2>
+      </div>
+
+      {projects.length === 0 ? (
+        <div className="card">
+          <EmptyState
+            message={
+              isAdmin
+                ? "No projects yet. Pick a template or create a custom project below."
+                : "No projects yet. Ask your admin to create a project."
+            }
+          />
+        </div>
+      ) : (
+        <div className="project-grid">
+          {projects.map((p) => (
+            <div key={p._id} className="card project-card">
+              <Link to={`/projects/${p._id}`} className="project-card-link">
+                <h2>{p.name}</h2>
+                <p className="muted" style={{ marginBottom: 14 }}>
+                  {p.description || "No description provided."}
+                </p>
+              </Link>
+              <div className="project-card-actions">
+                <Link to={`/projects/${p._id}`} className="pill" style={{ textDecoration: "none" }}>
+                  Open Task Board &rarr;
+                </Link>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn-sm btn-danger"
+                    style={{ border: 0, color: "#fff" }}
+                    onClick={() => setDeletingProject(p)}
+                  >
+                    Delete
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Smart Project Templates (Admin) */}
       {isAdmin && templates.length > 0 && (
@@ -248,7 +314,7 @@ export default function Projects() {
       {isAdmin && (
         <form className="card" onSubmit={onCreate}>
           <h2>New custom project</h2>
-          <div className="inline-form">
+          <div className="project-create-form">
             <div className="field">
               <label htmlFor="proj-name">Project name</label>
               <input
@@ -275,46 +341,6 @@ export default function Projects() {
             </button>
           </div>
         </form>
-      )}
-
-      <div className="section-head">
-        <h2>Your Projects ({projects.length})</h2>
-      </div>
-
-      {projects.length === 0 ? (
-        <div className="card">
-          <p className="muted" style={{ marginBottom: 0 }}>
-            No projects yet. {isAdmin ? "Pick a template or create a custom project above." : "Ask your admin to create a project."}
-          </p>
-        </div>
-      ) : (
-        <div className="project-grid">
-          {projects.map((p) => (
-            <div key={p._id} className="card project-card">
-              <Link to={`/projects/${p._id}`} style={{ textDecoration: "none", color: "inherit", display: "block" }}>
-                <h2>{p.name}</h2>
-                <p className="muted" style={{ marginBottom: 12 }}>
-                  {p.description || "No description provided."}
-                </p>
-              </Link>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                <Link to={`/projects/${p._id}`} className="pill" style={{ textDecoration: "none" }}>
-                  Open Task Board &rarr;
-                </Link>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    className="btn-sm btn-danger"
-                    style={{ border: 0, color: "#fff" }}
-                    onClick={() => setDeletingProject(p)}
-                  >
-                    Delete
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
       )}
 
       {/* Template Launch Modal */}

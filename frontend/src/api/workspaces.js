@@ -16,3 +16,6 @@ export const acceptInvite = (inviteCode) =>
 
 export const updateMemberRole = (userId, role) =>
   api.patch(`/workspaces/members/${userId}/role`, { role }).then((res) => res.data);
+
+export const updateMyConnectedApps = (apps) =>
+  api.patch("/workspaces/me/apps", apps).then((res) => res.data);
